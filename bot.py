@@ -379,6 +379,27 @@ atual = {}
 historico = {}
 loops = {}  # off, musica, fila
 volumes = {}  # guild_id -> 0.0 a 1.5, padrao 1.0
+
+CANAL_LOGS = "logs-musica"
+async def canal_logs(guild):
+    canal = discord.utils.get(guild.text_channels, name=CANAL_LOGS)
+    if canal is None:
+        canal = await guild.create_text_channel(CANAL_LOGS, topic="Tocando agora, fila e controles do Garçom")
+    return canal
+async def responder_musica(ctx, *args, **kwargs):
+    canal = await canal_logs(ctx.guild)
+    msg = await canal.send(*args, **kwargs)
+    try:
+        await ctx.message.delete(delay=3)
+    except Exception:
+        pass
+    if ctx.channel.id != canal.id:
+        try:
+            aviso = await ctx.send(f"🎵 Acompanhe em {canal.mention}")
+            await aviso.delete(delay=5)
+        except Exception:
+            pass
+    return msg
 def buscar_audio(busca):
     import yt_dlp, os
     os.makedirs("cache-musicas", exist_ok=True)
@@ -413,9 +434,9 @@ def tocar_proxima(ctx):
 @bot.command()
 async def tocar(ctx, *, busca: str):
     if not ctx.author.voice:
-        return await ctx.send("Entra numa mesa de voz primeiro. 🔊")
+        return await responder_musica(ctx, "Entra numa mesa de voz primeiro. 🔊")
     somar(ctx.author.id, "pedidos")
-    await ctx.send(f"🔎 Procurando: {busca}")
+    await responder_musica(ctx, f"🔎 Procurando: {busca}")
     if "open.spotify.com" in busca:
         try:
             import urllib.request, json
@@ -447,42 +468,42 @@ async def tocar(ctx, *, busca: str):
         item = {"arquivo": info["arquivo"], "titulo": titulo}
         if vc.is_playing() or vc.is_paused():
             filas.setdefault(ctx.guild.id, []).append(item)
-            await ctx.send(embed=discord.Embed(title="🎵 Entrou na fila", description=f"**{titulo}**", color=COR))
+            await responder_musica(ctx, embed=discord.Embed(title="🎵 Entrou na fila", description=f"**{titulo}**", color=COR))
         else:
             tocar_item(ctx, item)
-            await ctx.send(embed=embed_tocando(titulo, info, ctx.author, len(filas.get(ctx.guild.id, []))), view=ControlesMusica(ctx))
+            await responder_musica(ctx, embed=embed_tocando(titulo, info, ctx.author, len(filas.get(ctx.guild.id, []))), view=ControlesMusica(ctx))
     except Exception as e:
         print("Erro musica:", repr(e))
-        await ctx.send(f"Não consegui tocar. Erro: {type(e).__name__}: {e}. Confere FFmpeg instalado e permissão Conectar/Falar do Garçom na mesa.")
+        await responder_musica(ctx, f"Não consegui tocar. Erro: {type(e).__name__}: {e}. Confere FFmpeg instalado e permissão Conectar/Falar do Garçom na mesa.")
 @bot.command()
 async def parar(ctx):
     if ctx.voice_client:
         filas[ctx.guild.id] = []; ctx.voice_client.stop(); await ctx.voice_client.disconnect()
-        await ctx.send("⏹️ Música parada, mesa liberada.")
+        await responder_musica(ctx, "⏹️ Música parada, mesa liberada.")
 @bot.command()
 async def testesom(ctx):
     if not ctx.author.voice:
-        return await ctx.send("Entra numa mesa de voz primeiro. 🔊")
+        return await responder_musica(ctx, "Entra numa mesa de voz primeiro. 🔊")
     vc = ctx.voice_client or await ctx.author.voice.channel.connect()
     fonte = discord.FFmpegOpusAudio("sine=frequency=440:duration=3", before_options="-f lavfi", options="-af volume=0.5")
     vc.play(fonte, after=lambda e: print("testesom terminou, erro:", e))
-    await ctx.send("🔊 Tocando um apito de teste por 3 segundos. Ouviu?")
+    await responder_musica(ctx, "🔊 Tocando um apito de teste por 3 segundos. Ouviu?")
 @bot.command(name="volume")
 async def volume_cmd(ctx, valor: int = None):
     if valor is None:
-        return await ctx.send(f"🔊 Volume atual: {int(volumes.get(ctx.guild.id,1.0)*100)}%. Use !volume 0 a 150.")
+        return await responder_musica(ctx, f"🔊 Volume atual: {int(volumes.get(ctx.guild.id,1.0)*100)}%. Use !volume 0 a 150.")
     volumes[ctx.guild.id] = max(0.0, min(1.5, valor/100))
     if ctx.voice_client and isinstance(ctx.voice_client.source, discord.PCMVolumeTransformer):
         ctx.voice_client.source.volume = volumes[ctx.guild.id]
-    await ctx.send(f"🔊 Volume ajustado para {int(volumes[ctx.guild.id]*100)}% (vale na próxima música).")
+    await responder_musica(ctx, f"🔊 Volume ajustado para {int(volumes[ctx.guild.id]*100)}% (vale na próxima música).")
 @bot.command()
 async def pular(ctx):
     if ctx.voice_client and (ctx.voice_client.is_playing() or ctx.voice_client.is_paused()):
         proxima = filas.get(ctx.guild.id, [])
         ctx.voice_client.stop()
-        await ctx.send(f"⏭️ Pulando para: **{proxima[0]['titulo']}**" if proxima else "⏭️ Pulando. Fila vazia, música encerrada. !anterior volta.")
+        await responder_musica(ctx, f"⏭️ Pulando para: **{proxima[0]['titulo']}**" if proxima else "⏭️ Pulando. Fila vazia, música encerrada. !anterior volta.")
     else:
-        await ctx.send("Nada tocando agora.")
+        await responder_musica(ctx, "Nada tocando agora.")
 
 
 def embed_playlist(gid):
@@ -497,26 +518,26 @@ def embed_playlist(gid):
     return e
 @bot.command()
 async def fila(ctx):
-    await ctx.send(embed=embed_playlist(ctx.guild.id))
+    await responder_musica(ctx, embed=embed_playlist(ctx.guild.id))
 @bot.command()
 async def loop(ctx, modo: str = None):
     modos = {"off":"desligado","musica":"repetir esta música","fila":"repetir a fila"}
     if modo not in modos:
-        return await ctx.send(f"Loop atual: {modos[loops.get(ctx.guild.id,'off')]}. Use !loop musica, !loop fila ou !loop off.")
+        return await responder_musica(ctx, f"Loop atual: {modos[loops.get(ctx.guild.id,'off')]}. Use !loop musica, !loop fila ou !loop off.")
     loops[ctx.guild.id] = modo
-    await ctx.send(f"🔁 Loop: {modos[modo]}.")
+    await responder_musica(ctx, f"🔁 Loop: {modos[modo]}.")
 @bot.command()
 async def anterior(ctx):
     gid = ctx.guild.id
     if not historico.get(gid):
-        return await ctx.send("Não tem música anterior.")
+        return await responder_musica(ctx, "Não tem música anterior.")
     item = historico[gid].pop()
     if atual.get(gid): filas.setdefault(gid, []).insert(0, atual[gid]); atual[gid] = None
     if ctx.voice_client:
         ctx.voice_client.stop()
         await asyncio.sleep(0.5)
         tocar_item(ctx, item)
-        await ctx.send(f"⏮️ Voltando: **{item['titulo']}**")
+        await responder_musica(ctx, f"⏮️ Voltando: **{item['titulo']}**")
 @bot.command()
 async def assistir(ctx, *, link: str = ""):
     import re, time as _t
