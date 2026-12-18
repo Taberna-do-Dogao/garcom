@@ -173,6 +173,8 @@ async def enviar_boas_vindas(canal, membro):
 
 @bot.event
 async def on_ready():
+    try: await bot.tree.sync()
+    except Exception as e: print("slash sync erro:", repr(e))
     print(f"Garçom online como {bot.user}")
     if not getattr(bot, "_voz_task", None):
         bot._voz_task = asyncio.create_task(contar_voz())
@@ -556,6 +558,12 @@ async def assistir(ctx, *, link: str = ""):
     inicio = int(_t.time())
     sala = f"https://taberna-do-dogao.github.io/assistir.html?v={m.group(1)}&t={inicio}"
     await ctx.send(f"📺 **Sala de cinema da Taberna** — todo mundo entra pelo mesmo link e vê no mesmo ponto:\n{sala}")
+
+@bot.tree.command(name="play", description="Toca uma música (resposta detalhada em #logs-musica)")
+async def play_slash(interaction: discord.Interaction, busca: str):
+    await interaction.response.send_message("🎵 Música pedida! Acompanhe em #logs-musica", ephemeral=True)
+    ctx = await bot.get_context(interaction)
+    await tocar(ctx, busca=busca)
 print("opus carregado:", discord.opus.is_loaded())
 if not discord.opus.is_loaded():
     for nome in ["opus", "libopus-0", "libopus"]:
