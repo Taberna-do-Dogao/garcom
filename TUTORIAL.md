@@ -48,3 +48,10 @@ O .env fica so no seu PC. Nunca mande esse arquivo para ninguem nem suba no GitH
 ## Referencia de bot de musica
 Base de interface: cartao Tocando agora com capa/duracao/pedido por, fila, pular/parar.
 Proximos passos possiveis: botoes no cartao (pausar/continuar/pular/parar), volume, repetir, fila visivel, playlist.
+
+## Atualização 17/12/2026
+- Respostas de música vão para #logs-musica (criado/recriado automaticamente); comando apagado após 3s.
+- !anterior volta, !loop musica/fila/off, !fila playlist inteira, display com Anterior e Loop.
+- !assistir link abre Cinema da Taberna sincronizado no site.
+- Ficha/classe uma única vez, sem troca.
+- Anti-link suspeito automático.
