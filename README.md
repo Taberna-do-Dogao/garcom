@@ -16,6 +16,14 @@ Bot do servidor **TABERNA DO DOGÃO**.
 - **Painéis do servidor** e **canais travados de leitura**
 - **Moderação básica**
 
+## Comandos novos
+
+- `!anterior` — volta para a música anterior
+- `!loop musica` / `!loop fila` / `!loop off` — repete a música atual, repete a fila inteira ou desliga o loop
+- `!assistir` — assistir junto na call
+- **Ficha uma única vez** — o registro/ficha do RPG é feito uma única vez por pessoa
+- **Anti-link suspeito** — moderação que bloqueia links suspeitos
+
 ## Como rodar com Python
 
 1. Clone o repositório:
