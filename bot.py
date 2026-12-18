@@ -74,7 +74,9 @@ class EscolhaClasse(discord.ui.View):
         async def callback(interaction):
             if interaction.user.id != self.autor_id:
                 await interaction.response.send_message("Essa escolha é de outra pessoa. Digite !registrar para fazer a sua.", ephemeral=True); return
-            db.execute("INSERT INTO ficha VALUES (?,?) ON CONFLICT(user_id) DO UPDATE SET classe=excluded.classe", (interaction.user.id, nome)); db.commit()
+            if classe_de(interaction.user.id):
+                await interaction.response.send_message("Sua ficha já foi escolhida e não pode ser trocada.", ephemeral=True); return
+            db.execute("INSERT INTO ficha VALUES (?,?)", (interaction.user.id, nome)); db.commit()
             db.execute("INSERT OR IGNORE INTO registro VALUES (?,?)", (interaction.user.id, time.time())); db.commit()
             for nome_cargo in [CARGO_REGISTRADO, nome.split(" ",1)[1]]:
                 cargo = discord.utils.get(interaction.guild.roles, name=nome_cargo)
@@ -196,10 +198,12 @@ async def bemvindo(ctx):
 
 @bot.command()
 async def registrar(ctx):
+    if classe_de(ctx.author.id):
+        return await ctx.send(f"{ctx.author.mention}, sua ficha já foi escolhida uma única vez: **{classe_de(ctx.author.id)}**. Não dá para trocar.")
     e = discord.Embed(title="⚔️ Criação de personagem — TABERNA DO DOGÃO", description=f"{ctx.author.mention}, escolha sua classe. Você evolui dentro dela conforme sobe de nível, e os patamares anime valem para todos.", color=COR)
     for nome, evolucoes in CLASSES.items():
         e.add_field(name=nome, value=f"{evolucoes[0]} → ... → {evolucoes[-1]}", inline=True)
-    e.set_footer(text="Clique numa classe abaixo. Dá para trocar depois com !registrar de novo.")
+    e.set_footer(text="Escolha com cuidado: é uma única vez e não dá para trocar depois.")
     await ctx.send(embed=e, view=EscolhaClasse(ctx.author.id))
 
 @bot.command()
@@ -218,6 +222,16 @@ async def ficha(ctx):
 @bot.event
 async def on_message(msg):
     if msg.author.bot: return
+    # Moderação automática: apaga link suspeito de quem não é admin
+    import re as _re
+    links = _re.findall(r"https?://\S+|discord\.gg/\S+|www\.\S+", msg.content.lower())
+    permitidos = ("youtube.com","youtu.be","spotify.com","deezer.com","discord.gg/rvjna6bjq","taberna-do-dogao.github.io","tenor.com","giphy.com")
+    if links and not msg.author.guild_permissions.administrator:
+        if any(not any(p in l for p in permitidos) for l in links):
+            try: await msg.delete()
+            except Exception: pass
+            await msg.channel.send(f"{msg.author.mention}, link removido pela casa. Só links de música e da Taberna são permitidos.")
+            return
     agora = time.time()
     row = db.execute("SELECT xp,nivel,ultimo FROM pontos WHERE user_id=?", (msg.author.id,)).fetchone()
     if row is None:
@@ -321,7 +335,7 @@ class ControlesMusica(discord.ui.View):
     @discord.ui.button(label="Fila", emoji="🎵", style=discord.ButtonStyle.secondary)
     async def fila_btn(self, interaction, button):
         fila = filas.get(interaction.guild.id, [])
-        texto = "\n".join(f"{i+1}. {t}" for i,(_,t) in enumerate(fila)) or "Fila vazia. Peça com !tocar nome da música."
+        texto = "\n".join(f"{i+1}. {it['titulo']}" for i,it in enumerate(fila)) or "Fila vazia. Peça com !tocar nome da música."
         await interaction.response.send_message(embed=discord.Embed(title="🎵 Fila da Taberna", description=texto, color=COR), ephemeral=True)
     @discord.ui.button(label="Volume -", emoji="🔉", style=discord.ButtonStyle.secondary)
     async def volume_menos(self, interaction, button):
@@ -345,6 +359,9 @@ class ControlesMusica(discord.ui.View):
 
 # Musica: requer FFmpeg instalado no PC e yt-dlp (requirements)
 filas = {}
+atual = {}
+historico = {}
+loops = {}  # off, musica, fila
 volumes = {}  # guild_id -> 0.0 a 1.5, padrao 1.0
 def buscar_audio(busca):
     import yt_dlp, os
@@ -357,11 +374,24 @@ def buscar_audio(busca):
         if "entries" in info: info = info["entries"][0]
         info["arquivo"] = ydl.prepare_filename(info)
     return info
+def fonte_de(item, gid):
+    return discord.FFmpegOpusAudio(item["arquivo"], options=f"-vn -b:a 64k -af volume={volumes.get(gid, 1.0)}")
+def tocar_item(ctx, item):
+    gid = ctx.guild.id
+    if atual.get(gid): historico.setdefault(gid, []).append(atual[gid])
+    atual[gid] = item
+    ctx.voice_client.play(fonte_de(item, gid), after=lambda e: tocar_proxima(ctx))
 def tocar_proxima(ctx):
-    fila = filas.get(ctx.guild.id, [])
-    if fila and ctx.voice_client:
-        fonte, titulo = fila.pop(0)
-        ctx.voice_client.play(fonte, after=lambda e: tocar_proxima(ctx))
+    gid = ctx.guild.id
+    if not ctx.voice_client: return
+    modo = loops.get(gid, "off")
+    if modo == "musica" and atual.get(gid):
+        item = atual[gid]; atual[gid] = None; tocar_item(ctx, item); return
+    fila = filas.get(gid, [])
+    if fila:
+        item = fila.pop(0)
+        if modo == "fila": fila.append(item)
+        tocar_item(ctx, item)
 @bot.command()
 async def tocar(ctx, *, busca: str):
     if not ctx.author.voice:
@@ -395,13 +425,13 @@ async def tocar(ctx, *, busca: str):
         elif vc.channel != canal:
             await vc.move_to(canal)
         info = await busca_task
-        fonte = await discord.FFmpegOpusAudio.from_probe(info["arquivo"], options=f"-vn -af volume={volumes.get(ctx.guild.id, 1.0)}")
         titulo = info.get("title", "musica")
+        item = {"arquivo": info["arquivo"], "titulo": titulo}
         if vc.is_playing() or vc.is_paused():
-            filas.setdefault(ctx.guild.id, []).append((fonte, titulo))
+            filas.setdefault(ctx.guild.id, []).append(item)
             await ctx.send(embed=discord.Embed(title="🎵 Entrou na fila", description=f"**{titulo}**", color=COR))
         else:
-            vc.play(fonte, after=lambda e: tocar_proxima(ctx))
+            tocar_item(ctx, item)
             await ctx.send(embed=embed_tocando(titulo, info, ctx.author, len(filas.get(ctx.guild.id, []))), view=ControlesMusica(ctx))
     except Exception as e:
         print("Erro musica:", repr(e))
@@ -431,6 +461,36 @@ async def volume_cmd(ctx, valor: int = None):
 async def pular(ctx):
     if ctx.voice_client and ctx.voice_client.is_playing():
         ctx.voice_client.stop(); await ctx.send("⏭️ Pulando...")
+
+@bot.command()
+async def loop(ctx, modo: str = None):
+    modos = {"off":"desligado","musica":"repetir esta música","fila":"repetir a fila"}
+    if modo not in modos:
+        return await ctx.send(f"Loop atual: {modos[loops.get(ctx.guild.id,'off')]}. Use !loop musica, !loop fila ou !loop off.")
+    loops[ctx.guild.id] = modo
+    await ctx.send(f"🔁 Loop: {modos[modo]}.")
+@bot.command()
+async def anterior(ctx):
+    gid = ctx.guild.id
+    if not historico.get(gid):
+        return await ctx.send("Não tem música anterior.")
+    item = historico[gid].pop()
+    if atual.get(gid): filas.setdefault(gid, []).insert(0, atual[gid]); atual[gid] = None
+    if ctx.voice_client:
+        ctx.voice_client.stop()
+        await asyncio.sleep(0.5)
+        tocar_item(ctx, item)
+        await ctx.send(f"⏮️ Voltando: **{item['titulo']}**")
+@bot.command()
+async def assistir(ctx, *, link: str = ""):
+    if not ctx.author.voice:
+        return await ctx.send("Entra numa mesa de voz primeiro. 📺")
+    try:
+        convite = await ctx.author.voice.channel.create_invite(max_age=3600, target_type=discord.InviteTarget.embedded_application, target_application_id=880218394199220334)
+        await ctx.send(f"📺 **Watch Together da Taberna** — clica para assistir junto, todo mundo sincronizado:\n{convite.url}" + (f"\nVídeo: {link}" if link else ""))
+    except Exception as e:
+        print("WatchTogether erro:", repr(e))
+        await ctx.send("Não consegui abrir o Watch Together aqui. Confere se o Garçom tem permissão de criar convite na mesa de voz.")
 print("opus carregado:", discord.opus.is_loaded())
 if not discord.opus.is_loaded():
     for nome in ["opus", "libopus-0", "libopus"]:
