@@ -332,11 +332,27 @@ class ControlesMusica(discord.ui.View):
         if vc and (vc.is_playing() or vc.is_paused()):
             vc.stop(); await interaction.response.send_message("⏭️ Pulando...", ephemeral=True)
         else: await interaction.response.send_message("Nada tocando agora.", ephemeral=True)
+    @discord.ui.button(label="Anterior", emoji="⏮️", style=discord.ButtonStyle.secondary)
+    async def anterior_btn(self, interaction, button):
+        gid = interaction.guild.id
+        if not historico.get(gid):
+            return await interaction.response.send_message("Não tem música anterior.", ephemeral=True)
+        item = historico[gid].pop()
+        if atual.get(gid): filas.setdefault(gid, []).insert(0, atual[gid]); atual[gid] = None
+        vc = interaction.guild.voice_client
+        if vc:
+            vc.stop(); await asyncio.sleep(0.5); tocar_item(self.ctx, item)
+        await interaction.response.send_message(f"⏮️ Voltando: {item['titulo']}", ephemeral=True)
+    @discord.ui.button(label="Loop", emoji="🔁", style=discord.ButtonStyle.secondary)
+    async def loop_btn(self, interaction, button):
+        gid = interaction.guild.id
+        ordem = ["off","musica","fila"]
+        loops[gid] = ordem[(ordem.index(loops.get(gid,"off"))+1)%3]
+        nomes = {"off":"desligado","musica":"repetir esta música","fila":"repetir a fila"}
+        await interaction.response.send_message(f"🔁 Loop: {nomes[loops[gid]]}", ephemeral=True)
     @discord.ui.button(label="Fila", emoji="🎵", style=discord.ButtonStyle.secondary)
     async def fila_btn(self, interaction, button):
-        fila = filas.get(interaction.guild.id, [])
-        texto = "\n".join(f"{i+1}. {it['titulo']}" for i,it in enumerate(fila)) or "Fila vazia. Peça com !tocar nome da música."
-        await interaction.response.send_message(embed=discord.Embed(title="🎵 Fila da Taberna", description=texto, color=COR), ephemeral=True)
+        await interaction.response.send_message(embed=embed_playlist(interaction.guild.id), ephemeral=True)
     @discord.ui.button(label="Volume -", emoji="🔉", style=discord.ButtonStyle.secondary)
     async def volume_menos(self, interaction, button):
         await self._volume(interaction, -0.1)
@@ -392,6 +408,8 @@ def tocar_proxima(ctx):
         item = fila.pop(0)
         if modo == "fila": fila.append(item)
         tocar_item(ctx, item)
+    else:
+        if atual.get(gid): historico.setdefault(gid, []).append(atual[gid]); atual[gid] = None
 @bot.command()
 async def tocar(ctx, *, busca: str):
     if not ctx.author.voice:
@@ -459,9 +477,27 @@ async def volume_cmd(ctx, valor: int = None):
     await ctx.send(f"🔊 Volume ajustado para {int(volumes[ctx.guild.id]*100)}% (vale na próxima música).")
 @bot.command()
 async def pular(ctx):
-    if ctx.voice_client and ctx.voice_client.is_playing():
-        ctx.voice_client.stop(); await ctx.send("⏭️ Pulando...")
+    if ctx.voice_client and (ctx.voice_client.is_playing() or ctx.voice_client.is_paused()):
+        proxima = filas.get(ctx.guild.id, [])
+        ctx.voice_client.stop()
+        await ctx.send(f"⏭️ Pulando para: **{proxima[0]['titulo']}**" if proxima else "⏭️ Pulando. Fila vazia, música encerrada. !anterior volta.")
+    else:
+        await ctx.send("Nada tocando agora.")
 
+
+def embed_playlist(gid):
+    linhas = []
+    if atual.get(gid): linhas.append(f"▶️ **Tocando agora:** {atual[gid]['titulo']}")
+    fila = filas.get(gid, [])
+    linhas += [f"{i+1}. {it['titulo']}" for i, it in enumerate(fila)]
+    if historico.get(gid): linhas.append(f"⏮️ Anterior: {historico[gid][-1]['titulo']}")
+    nomes = {"off":"desligado","musica":"esta música","fila":"fila inteira"}
+    e = discord.Embed(title="🎵 Playlist da Taberna", description="\n".join(linhas) or "Playlist vazia. Peça com !tocar nome da música.", color=COR)
+    e.set_footer(text=f"Loop: {nomes[loops.get(gid,'off')]} • Volume: {int(volumes.get(gid,1.0)*100)}% • !anterior volta • !pular próxima")
+    return e
+@bot.command()
+async def fila(ctx):
+    await ctx.send(embed=embed_playlist(ctx.guild.id))
 @bot.command()
 async def loop(ctx, modo: str = None):
     modos = {"off":"desligado","musica":"repetir esta música","fila":"repetir a fila"}
