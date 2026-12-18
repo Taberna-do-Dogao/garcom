@@ -483,14 +483,13 @@ async def anterior(ctx):
         await ctx.send(f"⏮️ Voltando: **{item['titulo']}**")
 @bot.command()
 async def assistir(ctx, *, link: str = ""):
-    if not ctx.author.voice:
-        return await ctx.send("Entra numa mesa de voz primeiro. 📺")
-    try:
-        convite = await ctx.author.voice.channel.create_invite(max_age=3600, target_type=discord.InviteTarget.embedded_application, target_application_id=880218394199220334)
-        await ctx.send(f"📺 **Watch Together da Taberna** — clica para assistir junto, todo mundo sincronizado:\n{convite.url}" + (f"\nVídeo: {link}" if link else ""))
-    except Exception as e:
-        print("WatchTogether erro:", repr(e))
-        await ctx.send("Não consegui abrir o Watch Together aqui. Confere se o Garçom tem permissão de criar convite na mesa de voz.")
+    import re, time as _t
+    m = re.search(r"(?:v=|youtu\.be/|shorts/)([\w-]{11})", link)
+    if not m:
+        return await ctx.send("Uso: !assistir link do YouTube. Eu abro a sala da Taberna sincronizada.")
+    inicio = int(_t.time())
+    sala = f"https://taberna-do-dogao.github.io/assistir.html?v={m.group(1)}&t={inicio}"
+    await ctx.send(f"📺 **Sala de cinema da Taberna** — todo mundo entra pelo mesmo link e vê no mesmo ponto:\n{sala}")
 print("opus carregado:", discord.opus.is_loaded())
 if not discord.opus.is_loaded():
     for nome in ["opus", "libopus-0", "libopus"]:
