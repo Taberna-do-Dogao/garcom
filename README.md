@@ -20,8 +20,10 @@ Bot do servidor **TABERNA DO DOGÃO**.
 
 - `!anterior` — volta para a música anterior
 - `!loop musica` / `!loop fila` / `!loop off` — repete a música atual, repete a fila inteira ou desliga o loop
+- `!fila` — mostra a fila de músicas
 - `!assistir` — assistir junto na call
-- **Ficha uma única vez** — o registro/ficha do RPG é feito uma única vez por pessoa
+- `#logs-musica` — canal de logs de música
+- **Ficha única** — o registro/ficha do RPG é feito uma única vez por pessoa
 - **Anti-link suspeito** — moderação que bloqueia links suspeitos
 
 ## Como rodar com Python
