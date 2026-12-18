@@ -234,6 +234,20 @@ async def on_message(msg):
             except Exception: pass
             await msg.channel.send(f"{msg.author.mention}, link removido pela casa. Só links de música e da Taberna são permitidos.")
             return
+    if len(msg.mentions) > 5 and not msg.author.guild_permissions.administrator:
+        try: await msg.delete()
+        except Exception: pass
+        await msg.channel.send(f"{msg.author.mention}, excesso de menções removido."); return
+    _chave = (msg.author.id, msg.content.lower())
+    _vezes = [t for t in _spam.get(_chave, []) if time.time()-t < 10] + [time.time()]
+    _spam[_chave] = _vezes
+    if len(_vezes) >= 4 and not msg.author.guild_permissions.administrator:
+        try: await msg.delete()
+        except Exception: pass
+        await msg.channel.send(f"{msg.author.mention}, spam removido. Calma aí."); return
+    if msg.content.startswith("!"):
+        _row = db.execute("SELECT resposta FROM comandos_custom WHERE gatilho=?", (msg.content[1:].split()[0].lower(),)).fetchone()
+        if _row: await msg.channel.send(_row[0]); return
     agora = time.time()
     row = db.execute("SELECT xp,nivel,ultimo FROM pontos WHERE user_id=?", (msg.author.id,)).fetchone()
     if row is None:
@@ -564,6 +578,120 @@ async def play_slash(interaction: discord.Interaction, busca: str):
     await interaction.response.send_message("🎵 Música pedida! Acompanhe em #logs-musica", ephemeral=True)
     ctx = await bot.get_context(interaction)
     await tocar(ctx, busca=busca)
+# ===== Expansao: moderacao, tickets, sorteios, sugestoes, minigame, IA =====
+db.execute("CREATE TABLE IF NOT EXISTS comandos_custom (gatilho TEXT PRIMARY KEY, resposta TEXT)")
+db.execute("CREATE TABLE IF NOT EXISTS sorteios (id INTEGER PRIMARY KEY AUTOINCREMENT, premio TEXT, fim REAL, vencedores INTEGER, participantes TEXT, encerrado INTEGER DEFAULT 0)")
+db.execute("CREATE TABLE IF NOT EXISTS recordes (user_id INTEGER PRIMARY KEY, melhor_ms INTEGER)")
+db.commit()
+_spam = {}
+async def canal_logs_geral(guild):
+    c = discord.utils.get(guild.text_channels, name="logs-taberna")
+    if c is None:
+        try: c = await guild.create_text_channel("logs-taberna", topic="Entradas, saídas e moderação")
+        except Exception: return None
+    return c
+@bot.event
+async def on_member_remove(m):
+    c = await canal_logs_geral(m.guild)
+    if c: await c.send(f"🚪 Saiu: {m.mention} ({m}) ID {m.id} • conta criada {m.created_at:%d/%m/%Y} • cargos: {', '.join(r.name for r in m.roles[1:]) or 'nenhum'}")
+class VerificarView(discord.ui.View):
+    def __init__(self): super().__init__(timeout=None)
+    @discord.ui.button(label="Verificar", emoji="✅", style=discord.ButtonStyle.success, custom_id="verificar_taberna")
+    async def verificar(self, interaction, button):
+        cargo = discord.utils.get(interaction.guild.roles, name=CARGO_REGISTRADO) or await interaction.guild.create_role(name=CARGO_REGISTRADO)
+        await interaction.user.add_roles(cargo)
+        await interaction.response.send_message("Verificado! Bem-vindo à Taberna. Use !registrar para escolher sua classe.", ephemeral=True)
+@bot.command()
+@commands.has_permissions(manage_guild=True)
+async def painel_verificacao(ctx):
+    await ctx.send(embed=discord.Embed(title="✅ Verificação da Taberna", description="Clique em Verificar para liberar seu acesso.", color=COR), view=VerificarView())
+@bot.command()
+@commands.has_permissions(manage_guild=True)
+async def comando_criar(ctx, gatilho: str, *, resposta: str):
+    db.execute("INSERT INTO comandos_custom VALUES (?,?) ON CONFLICT(gatilho) DO UPDATE SET resposta=excluded.resposta", (gatilho.lower(), resposta)); db.commit()
+    await ctx.send(f"Comando !{gatilho} criado.")
+@bot.command()
+@commands.has_permissions(manage_guild=True)
+async def comando_remover(ctx, gatilho: str):
+    db.execute("DELETE FROM comandos_custom WHERE gatilho=?", (gatilho.lower(),)); db.commit(); await ctx.send("Removido.")
+@bot.command()
+async def comandos_custom(ctx):
+    rows = db.execute("SELECT gatilho FROM comandos_custom").fetchall()
+    await ctx.send("Comandos da casa: " + (", ".join("!"+r[0] for r in rows) or "nenhum"))
+class TicketView(discord.ui.View):
+    def __init__(self): super().__init__(timeout=None)
+    @discord.ui.button(label="Abrir ticket", emoji="🎫", style=discord.ButtonStyle.primary, custom_id="ticket_abrir")
+    async def abrir(self, interaction, button):
+        guild = interaction.guild
+        overwrites = {guild.default_role: discord.PermissionOverwrite(view_channel=False), interaction.user: discord.PermissionOverwrite(view_channel=True, send_messages=True), guild.me: discord.PermissionOverwrite(view_channel=True, send_messages=True)}
+        canal = await guild.create_text_channel(f"ticket-{interaction.user.name}", overwrites=overwrites)
+        await canal.send(f"{interaction.user.mention}, ticket aberto. A equipe já vem. Use !fechar_ticket para encerrar.")
+        await interaction.response.send_message(f"Ticket criado: {canal.mention}", ephemeral=True)
+@bot.command()
+@commands.has_permissions(manage_guild=True)
+async def painel_tickets(ctx):
+    await ctx.send(embed=discord.Embed(title="🎫 Tickets da Taberna", description="Suporte, denúncias e parcerias: clique para abrir.", color=COR), view=TicketView())
+@bot.command()
+async def fechar_ticket(ctx):
+    if not ctx.channel.name.startswith("ticket-"): return await ctx.send("Isso só funciona dentro de um ticket.")
+    msgs = [f"{m.author}: {m.content}" async for m in ctx.channel.history(limit=200)]
+    logs = await canal_logs_geral(ctx.guild)
+    if logs: await logs.send(file=discord.File(io.BytesIO("\n".join(reversed(msgs)).encode()), filename=f"{ctx.channel.name}.txt"))
+    await ctx.channel.delete()
+class SorteioView(discord.ui.View):
+    def __init__(self, sid): super().__init__(timeout=None); self.sid = sid
+    @discord.ui.button(label="Participar", emoji="🎁", style=discord.ButtonStyle.success)
+    async def participar(self, interaction, button):
+        row = db.execute("SELECT participantes,encerrado FROM sorteios WHERE id=?", (self.sid,)).fetchone()
+        if not row or row[1]: return await interaction.response.send_message("Sorteio encerrado.", ephemeral=True)
+        parts = [p for p in row[0].split(",") if p]
+        if str(interaction.user.id) in parts: return await interaction.response.send_message("Você já está participando.", ephemeral=True)
+        parts.append(str(interaction.user.id))
+        db.execute("UPDATE sorteios SET participantes=? WHERE id=?", (",".join(parts), self.sid)); db.commit()
+        await interaction.response.send_message(f"Participando! Total: {len(parts)}", ephemeral=True)
+async def encerrar_sorteio(ctx, sid):
+    row = db.execute("SELECT premio,vencedores,participantes,encerrado FROM sorteios WHERE id=?", (sid,)).fetchone()
+    if not row or row[3]: return
+    db.execute("UPDATE sorteios SET encerrado=1 WHERE id=?", (sid,)); db.commit()
+    parts = [p for p in row[2].split(",") if p]
+    ganhadores = random.sample(parts, min(row[1], len(parts))) if parts else []
+    await ctx.send(f"🎁 Sorteio **{row[0]}** encerrado! Vencedor(es): " + (", ".join(f"<@{g}>" for g in ganhadores) or "ninguém participou"))
+@bot.command()
+@commands.has_permissions(manage_guild=True)
+async def sorteio(ctx, minutos: int, vencedores: int, *, premio: str):
+    cur = db.execute("INSERT INTO sorteios (premio,fim,vencedores,participantes) VALUES (?,?,?,?)", (premio, time.time()+minutos*60, vencedores, "")); db.commit()
+    await ctx.send(embed=discord.Embed(title=f"🎁 Sorteio: {premio}", description=f"{vencedores} vencedor(es) • termina em {minutos} min", color=COR), view=SorteioView(cur.lastrowid))
+    await asyncio.sleep(minutos*60); await encerrar_sorteio(ctx, cur.lastrowid)
+class SugestaoView(discord.ui.View):
+    def __init__(self): super().__init__(timeout=None); self.sim=0; self.nao=0
+    @discord.ui.button(label="Aprovar", emoji="👍", style=discord.ButtonStyle.success)
+    async def sim_btn(self, interaction, button): self.sim+=1; await interaction.response.send_message(f"👍 {self.sim} • 👎 {self.nao}", ephemeral=True)
+    @discord.ui.button(label="Reprovar", emoji="👎", style=discord.ButtonStyle.danger)
+    async def nao_btn(self, interaction, button): self.nao+=1; await interaction.response.send_message(f"👍 {self.sim} • 👎 {self.nao}", ephemeral=True)
+@bot.command()
+async def sugerir(ctx, *, texto: str):
+    canal = discord.utils.get(ctx.guild.text_channels, name="sugestoes") or ctx.channel
+    await canal.send(embed=discord.Embed(title="💡 Sugestão", description=texto, color=COR).set_footer(text=f"por {ctx.author}"), view=SugestaoView())
+@bot.command()
+async def reacao(ctx):
+    await ctx.send("⏱️ Prepare-se... quando eu disser JÁ, digite !ja o mais rápido que puder!")
+    await asyncio.sleep(random.uniform(2,5)); inicio=time.time(); await ctx.send("JÁ!")
+    def check(m): return m.channel==ctx.channel and m.content.lower()=="!ja" and not m.author.bot
+    try:
+        m = await bot.wait_for("message", check=check, timeout=10)
+        ms = int((time.time()-inicio)*1000)
+        row = db.execute("SELECT melhor_ms FROM recordes WHERE user_id=?", (m.author.id,)).fetchone()
+        if not row or ms < row[0]:
+            db.execute("INSERT INTO recordes VALUES (?,?) ON CONFLICT(user_id) DO UPDATE SET melhor_ms=excluded.melhor_ms", (m.author.id, ms)); db.commit()
+        await ctx.send(f"⚡ {m.author.mention} reagiu em **{ms}ms**!")
+    except asyncio.TimeoutError:
+        await ctx.send("Ninguém reagiu a tempo.")
+@bot.command()
+@commands.cooldown(1, 30, commands.BucketType.user)
+async def ia(ctx, *, pergunta: str):
+    if not os.environ.get("AI_API_KEY"):
+        return await ctx.send("IA ainda não configurada: falta AI_API_KEY no .env do Garçom.")
+    await ctx.send("IA configurada, provedor a plugar no .env.")
 print("opus carregado:", discord.opus.is_loaded())
 if not discord.opus.is_loaded():
     for nome in ["opus", "libopus-0", "libopus"]:
