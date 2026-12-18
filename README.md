@@ -33,4 +33,4 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-4. Execute o bot com Python a partir do ponto de entrada do projeto (por exemplo, `python main.py`).
+4. Execute o bot com `python bot.py` (no Windows, também dá para usar o `ligar.bat`). Veja o `TUTORIAL.md` para mais detalhes.
