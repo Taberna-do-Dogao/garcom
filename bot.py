@@ -386,6 +386,14 @@ async def canal_logs(guild):
     if canal is None:
         canal = await guild.create_text_channel(CANAL_LOGS, topic="Tocando agora, fila e controles do Garçom")
     return canal
+
+async def limpar_logs(guild):
+    canal = discord.utils.get(guild.text_channels, name=CANAL_LOGS)
+    if canal:
+        try:
+            await canal.purge(limit=100, check=lambda m: m.author == bot.user)
+        except Exception as e:
+            print("limpar_logs erro:", repr(e))
 async def responder_musica(ctx, *args, **kwargs):
     canal = await canal_logs(ctx.guild)
     msg = await canal.send(*args, **kwargs)
@@ -478,8 +486,9 @@ async def tocar(ctx, *, busca: str):
 @bot.command()
 async def parar(ctx):
     if ctx.voice_client:
-        filas[ctx.guild.id] = []; ctx.voice_client.stop(); await ctx.voice_client.disconnect()
-        await responder_musica(ctx, "⏹️ Música parada, mesa liberada.")
+        filas[ctx.guild.id] = []; atual[ctx.guild.id] = None; ctx.voice_client.stop(); await ctx.voice_client.disconnect()
+        await limpar_logs(ctx.guild)
+        await responder_musica(ctx, "⏹️ Música parada, mesa liberada. Logs limpos.")
 @bot.command()
 async def testesom(ctx):
     if not ctx.author.voice:
